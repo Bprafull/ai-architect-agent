@@ -1,0 +1,101 @@
+"""Single-agent starter runtime wired to OpenRouter, PII guardrails, and mock MCP tools."""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Optional
+
+import httpx
+from pydantic import BaseModel, Field
+
+from guardrails import redact_pii
+from mock_mcp_tools import dispatch_mock_tool
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+PRIMARY_MODEL = {{ primary_model_id | tojson }}
+MAX_TURNS = {{ turns_per_request }}
+MIN_SYNTHESIS_MAX_TOKENS = {{ synthesis_max_tokens }}
+SYSTEM_PROMPT = {{ system_prompt | tojson }}
+
+
+class AgentResponse(BaseModel):
+    """Structured final response from the single-agent runtime."""
+
+    model: str
+    redacted_input: str
+    tool_outputs: list[dict[str, Any]] = Field(default_factory=list)
+    answer: str
+    turns_executed: int = Field(..., ge=1)
+
+
+def call_openrouter(
+    messages: list[dict[str, str]],
+    model: str = PRIMARY_MODEL,
+    max_tokens: int = MIN_SYNTHESIS_MAX_TOKENS,
+    api_key: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> str:
+    """Send a chat completion request to OpenRouter with max_tokens >= 4096."""
+    if max_tokens < 4096:
+        raise ValueError(f"max_tokens must be >= 4096 for synthesis; got {max_tokens}.")
+    resolved_key = api_key or os.getenv("OPENROUTER_API_KEY", "")
+    if not resolved_key.strip():
+        raise RuntimeError("OPENROUTER_API_KEY is not set.")
+
+    headers = {
+        "Authorization": f"Bearer {resolved_key.strip()}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": 0.2,
+    }
+    with httpx.Client(timeout=30.0, transport=transport) as client:
+        resp = client.post(OPENROUTER_URL, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
+def run_agent(
+    user_query: str,
+    tool_name: str = "salesforce",
+    api_key: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> AgentResponse:
+    """Redact input PII, consult mock enterprise connector, and synthesize via OpenRouter."""
+    safe_query = redact_pii(user_query)
+    tool_result = dispatch_mock_tool(tool_name, safe_query)
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                f"Sanitized Request: {safe_query}\n"
+                f"Mock Connector Context ({tool_name}): {tool_result}"
+            ),
+        },
+    ]
+    answer = call_openrouter(
+        messages=messages,
+        model=PRIMARY_MODEL,
+        max_tokens=MIN_SYNTHESIS_MAX_TOKENS,
+        api_key=api_key,
+        transport=transport,
+    )
+    return AgentResponse(
+        model=PRIMARY_MODEL,
+        redacted_input=safe_query,
+        tool_outputs=[tool_result],
+        answer=answer,
+        turns_executed=min(MAX_TURNS, 2),
+    )
+
+
+if __name__ == "__main__":
+    sample_query = "Look up account status for jane.doe@example.com (phone 415-555-0199)"
+    print("Sanitized preview:", redact_pii(sample_query))
+    print("Mock tool output:", dispatch_mock_tool("salesforce", sample_query))

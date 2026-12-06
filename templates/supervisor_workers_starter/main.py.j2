@@ -1,0 +1,169 @@
+"""Supervisor+Workers starter runtime using ThreadPoolExecutor, strict Pydantic handoffs, and OpenRouter."""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Optional
+
+import httpx
+from pydantic import BaseModel, Field
+
+from guardrails import redact_pii
+from mock_mcp_tools import dispatch_mock_tool
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+SUPERVISOR_MODEL = {{ primary_model_id | tojson }}
+WORKER_MODEL = {{ worker_model_id | tojson }}
+MAX_HANDOFFS = 4
+DEFAULT_HANDOFFS = {{ handoffs_per_request }}
+NUM_WORKERS = {{ num_workers }}
+MIN_CRITIQUE_MAX_TOKENS = {{ critique_max_tokens }}
+MIN_SYNTHESIS_MAX_TOKENS = {{ synthesis_max_tokens }}
+SYSTEM_PROMPT = {{ system_prompt | tojson }}
+
+_DEFAULT_TOOLS = ("salesforce", "zendesk", "db", "salesforce")
+
+
+class WorkerTaskHandoff(BaseModel):
+    """Strict scoped Pydantic handoff sent from Supervisor to a worker."""
+
+    worker_index: int = Field(..., ge=1, le=MAX_HANDOFFS)
+    tool_name: str
+    sanitized_query: str
+
+
+class WorkerResultHandoff(BaseModel):
+    """Strict scoped Pydantic handoff returned by a worker."""
+
+    worker_index: int
+    tool_name: str
+    connector_payload: dict[str, Any]
+    summary: str
+
+
+class SupervisorSynthesis(BaseModel):
+    """Final Supervisor synthesis output across bounded parallel worker handoffs."""
+
+    supervisor_model: str
+    worker_model: str
+    handoff_count: int = Field(..., ge=1, le=MAX_HANDOFFS)
+    worker_results: list[WorkerResultHandoff]
+    final_answer: str
+
+
+def call_openrouter(
+    messages: list[dict[str, str]],
+    model: str,
+    max_tokens: int,
+    api_key: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> str:
+    """Route an LLM request through OpenRouter with strict max_tokens guards."""
+    resolved_key = api_key or os.getenv("OPENROUTER_API_KEY", "")
+    if not resolved_key.strip():
+        raise RuntimeError("OPENROUTER_API_KEY is not set.")
+
+    headers = {
+        "Authorization": f"Bearer {resolved_key.strip()}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": 0.2,
+    }
+    with httpx.Client(timeout=30.0, transport=transport) as client:
+        resp = client.post(OPENROUTER_URL, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
+def _execute_worker(
+    handoff: WorkerTaskHandoff,
+    api_key: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> WorkerResultHandoff:
+    """Execute one scoped worker task against mock enterprise connectors and OpenRouter."""
+    if MIN_CRITIQUE_MAX_TOKENS < 1500:
+        raise ValueError("Worker max_tokens must be >= 1500.")
+    payload = dispatch_mock_tool(handoff.tool_name, handoff.sanitized_query)
+    summary = call_openrouter(
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": f"Summarize worker {handoff.worker_index} connector findings: {payload}",
+            },
+        ],
+        model=WORKER_MODEL,
+        max_tokens=MIN_CRITIQUE_MAX_TOKENS,
+        api_key=api_key,
+        transport=transport,
+    )
+    return WorkerResultHandoff(
+        worker_index=handoff.worker_index,
+        tool_name=handoff.tool_name,
+        connector_payload=payload,
+        summary=summary,
+    )
+
+
+def run_supervisor_pipeline(
+    user_query: str,
+    handoffs: int = DEFAULT_HANDOFFS,
+    api_key: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+) -> SupervisorSynthesis:
+    """Redact PII, fan out <= 4 worker handoffs via ThreadPoolExecutor, and synthesize."""
+    if handoffs < 1 or handoffs > MAX_HANDOFFS:
+        raise ValueError(f"handoffs must be between 1 and {MAX_HANDOFFS}; got {handoffs}.")
+    if MIN_SYNTHESIS_MAX_TOKENS < 4096:
+        raise ValueError("Supervisor synthesis max_tokens must be >= 4096.")
+
+    safe_query = redact_pii(user_query)
+    tasks = [
+        WorkerTaskHandoff(
+            worker_index=idx + 1,
+            tool_name=_DEFAULT_TOOLS[idx % len(_DEFAULT_TOOLS)],
+            sanitized_query=safe_query,
+        )
+        for idx in range(handoffs)
+    ]
+
+    with ThreadPoolExecutor(max_workers=min(NUM_WORKERS, handoffs)) as executor:
+        futures = [
+            executor.submit(_execute_worker, task, api_key, transport)
+            for task in tasks
+        ]
+        worker_results = [f.result() for f in futures]
+
+    synthesis_prompt = (
+        f"Sanitized User Query: {safe_query}\n"
+        f"Worker Findings: {[w.model_dump(mode='json') for w in worker_results]}"
+    )
+    final_answer = call_openrouter(
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": synthesis_prompt},
+        ],
+        model=SUPERVISOR_MODEL,
+        max_tokens=MIN_SYNTHESIS_MAX_TOKENS,
+        api_key=api_key,
+        transport=transport,
+    )
+    return SupervisorSynthesis(
+        supervisor_model=SUPERVISOR_MODEL,
+        worker_model=WORKER_MODEL,
+        handoff_count=len(worker_results),
+        worker_results=worker_results,
+        final_answer=final_answer,
+    )
+
+
+if __name__ == "__main__":
+    sample_query = "Investigate billing ticket for alice@acme.io (SSN 123-45-6789)"
+    print("Sanitized preview:", redact_pii(sample_query))
+    print("Mock Salesforce:", dispatch_mock_tool("salesforce", sample_query))

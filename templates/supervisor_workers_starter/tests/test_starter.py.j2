@@ -1,0 +1,70 @@
+"""Automated smoke tests for the generated Supervisor+Workers starter repository."""
+
+from __future__ import annotations
+
+import json
+import threading
+
+import httpx
+import pytest
+
+from guardrails import redact_pii
+from main import (
+    DEFAULT_HANDOFFS,
+    MAX_HANDOFFS,
+    MIN_CRITIQUE_MAX_TOKENS,
+    MIN_SYNTHESIS_MAX_TOKENS,
+    run_supervisor_pipeline,
+)
+from mock_mcp_tools import dispatch_mock_tool
+
+SAMPLE_TEST_CASES = {{ sample_test_cases | tojson }}
+
+
+def test_pii_redaction_covers_all_required_patterns() -> None:
+    raw = (
+        "Email alice@acme.io, phone +1-415-555-0199, SSN 123-45-6789, "
+        "PAN 4111 2222 3333 4444, key sk-secretkey123456."
+    )
+    cleaned = redact_pii(raw)
+    assert "alice@acme.io" not in cleaned
+    assert "555-0199" not in cleaned
+    assert "123-45-6789" not in cleaned
+    assert "4111 2222 3333 4444" not in cleaned
+    assert "sk-secretkey123456" not in cleaned
+
+
+def test_mock_connectors_are_offline_and_credential_free() -> None:
+    for tool in ("salesforce", "zendesk", "db"):
+        res = dispatch_mock_tool(tool, "Check user 123-45-6789")
+        assert res["live_credentials"] is False
+        assert "123-45-6789" not in res["query"]
+
+
+def test_supervisor_pipeline_bounds_and_mock_openrouter() -> None:
+    assert MAX_HANDOFFS <= 4
+    assert MIN_CRITIQUE_MAX_TOKENS >= 1500
+    assert MIN_SYNTHESIS_MAX_TOKENS >= 4096
+
+    with pytest.raises(ValueError, match="between 1 and 4"):
+        run_supervisor_pipeline("test", handoffs=5, api_key="test-key")
+
+    lock = threading.Lock()
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        with lock:
+            captured.append(body)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Worker/Synth OK"}}]})
+
+    case = SAMPLE_TEST_CASES[0]
+    res = run_supervisor_pipeline(
+        case["user_input"],
+        handoffs=DEFAULT_HANDOFFS,
+        api_key="test-key",
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.handoff_count == DEFAULT_HANDOFFS
+    assert len(captured) == DEFAULT_HANDOFFS + 1
+    assert captured[-1]["max_tokens"] >= 4096

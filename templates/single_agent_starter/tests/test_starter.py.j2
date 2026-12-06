@@ -1,0 +1,57 @@
+"""Automated smoke tests for the generated Single Agent starter repository."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from guardrails import redact_pii
+from main import MIN_SYNTHESIS_MAX_TOKENS, run_agent
+from mock_mcp_tools import dispatch_mock_tool
+
+SAMPLE_TEST_CASES = {{ sample_test_cases | tojson }}
+
+
+def test_pii_redaction_covers_all_required_patterns() -> None:
+    raw = (
+        "Email alice@acme.io, phone (415) 555-0199, SSN 123-45-6789, "
+        "PAN 4111-2222-3333-4444, key sk-or-v1-secretkey123456."
+    )
+    cleaned = redact_pii(raw)
+    assert "alice@acme.io" not in cleaned
+    assert "555-0199" not in cleaned
+    assert "123-45-6789" not in cleaned
+    assert "4111-2222-3333-4444" not in cleaned
+    assert "sk-or-v1-secretkey123456" not in cleaned
+    assert "[REDACTED_EMAIL]" in cleaned
+    assert "[REDACTED_PHONE]" in cleaned
+    assert "[REDACTED_SSN]" in cleaned
+    assert "[REDACTED_PAN]" in cleaned
+    assert "[REDACTED_API_KEY]" in cleaned
+
+
+def test_mock_connectors_are_offline_and_credential_free() -> None:
+    for tool in ("salesforce", "zendesk", "db"):
+        res = dispatch_mock_tool(tool, "Contact bob@corp.com")
+        assert res["live_credentials"] is False
+        assert "bob@corp.com" not in res["query"]
+
+
+def test_run_agent_with_mock_openrouter() -> None:
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Mock synthesis OK"}}]})
+
+    case = SAMPLE_TEST_CASES[0]
+    res = run_agent(
+        case["user_input"],
+        tool_name=case["expected_tool"],
+        api_key="test-key",
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.answer == "Mock synthesis OK"
+    assert captured[0]["max_tokens"] == MIN_SYNTHESIS_MAX_TOKENS
+    assert captured[0]["max_tokens"] >= 4096

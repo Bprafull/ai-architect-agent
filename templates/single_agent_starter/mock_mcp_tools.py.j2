@@ -1,0 +1,90 @@
+"""Safe offline mock enterprise connectors (Salesforce, Zendesk, DB) with no live credentials."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from guardrails import redact_pii
+
+MOCK_SALESFORCE_ACCOUNTS: list[dict[str, Any]] = [
+    {
+        "account_id": "SF-MOCK-1001",
+        "account_name": "Acme Logistics Corp",
+        "tier": "Enterprise",
+        "arr_usd": 120000,
+        "owner_region": {{ data_residency | tojson }},
+    },
+    {
+        "account_id": "SF-MOCK-1002",
+        "account_name": "Northstar Health Systems",
+        "tier": "Regulated",
+        "arr_usd": 240000,
+        "owner_region": {{ data_residency | tojson }},
+    },
+]
+
+MOCK_ZENDESK_TICKETS: list[dict[str, Any]] = [
+    {
+        "ticket_id": "ZD-MOCK-401",
+        "subject": "SSO SAML assertion renewal",
+        "priority": "high",
+        "status": "open",
+    },
+    {
+        "ticket_id": "ZD-MOCK-402",
+        "subject": "API rate limit increase request",
+        "priority": "normal",
+        "status": "pending",
+    },
+]
+
+MOCK_DB_RECORDS: list[dict[str, Any]] = [
+    {
+        "record_id": "DB-MOCK-01",
+        "service": {{ workload_name | tojson }},
+        "slot_memory": {{ memory_component | tojson }},
+        "health": "healthy",
+    }
+]
+
+
+def query_mock_salesforce(query: str) -> dict[str, Any]:
+    """Return mock Salesforce CRM records without any external network call."""
+    return {
+        "connector": "mock_salesforce",
+        "live_credentials": False,
+        "query": redact_pii(query),
+        "records": MOCK_SALESFORCE_ACCOUNTS,
+    }
+
+
+def query_mock_zendesk(query: str) -> dict[str, Any]:
+    """Return mock Zendesk support tickets without any external network call."""
+    return {
+        "connector": "mock_zendesk",
+        "live_credentials": False,
+        "query": redact_pii(query),
+        "tickets": MOCK_ZENDESK_TICKETS,
+    }
+
+
+def query_mock_db(query: str) -> dict[str, Any]:
+    """Return mock internal database rows without any external network call."""
+    return {
+        "connector": "mock_db",
+        "live_credentials": False,
+        "query": redact_pii(query),
+        "rows": MOCK_DB_RECORDS,
+    }
+
+
+def dispatch_mock_tool(tool_name: str, query: str) -> dict[str, Any]:
+    """Route a tool request to the matching offline mock enterprise connector."""
+    normalized = tool_name.strip().lower()
+    if normalized == "salesforce":
+        return query_mock_salesforce(query)
+    if normalized == "zendesk":
+        return query_mock_zendesk(query)
+    if normalized in {"db", "database", "sql"}:
+        return query_mock_db(query)
+    raise ValueError(f"Unsupported mock tool: {tool_name}")
