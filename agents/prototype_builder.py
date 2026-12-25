@@ -182,6 +182,9 @@ def _resolve_export_context(
     return plate_eval, fallback_eval, calc_res
 
 
+BLUEPRINT_DISCLAIMER = '> **Scope & Disclaimer**: This blueprint is a deterministic FinOps/architecture scoping estimate generated from static, date-stamped pricing and catalog data (`knowledge/pricing_2026.json`, `knowledge/catalog.json`). It is not a deployed system, not a security audit, and not a cloud or compliance certification. Any LLM review sections are advisory one-shot critiques. Starter-kit connectors are offline mocks (no real MCP servers). Verify live vendor pricing, quotas, and compliance obligations (e.g. HIPAA BAAs, GDPR residency) with each provider before relying on these figures.'
+
+
 def build_blueprint_markdown(
     requirements: WorkloadRequirements,
     stack_plate: Optional[dict[ProductionSlot, Optional[str]]] = None,
@@ -288,6 +291,8 @@ def build_blueprint_markdown(
     sections = [
         f"# Architecture Blueprint — {requirements.workload_name}",
         "",
+        BLUEPRINT_DISCLAIMER,
+        "",
         "## 1. Executive Summary",
         exec_note,
         "",
@@ -327,8 +332,8 @@ def build_blueprint_markdown(
         "",
         "## 6. Security, Compliance, Guardrails & HITL Policy",
         f"- **Boundary Policy**: `{requirements.deployment_preference.value}` deployment on `{requirements.cloud_provider}` with `{requirements.data_residency}` data residency",
-        "- **Automated Input PII Redaction**: Deterministic regex scrubbing for emails, phone numbers, SSN/PANs, and API keys prior to OpenRouter egress",
-        "- **Safe Connector Defaults**: Offline mock Salesforce, Zendesk, and DB connectors with zero live credentials",
+        "- **Automated Input & Output PII Redaction (starter kit)**: Deterministic regex scrubbing for emails, phone numbers, SSN/PANs, and API keys on inputs before OpenRouter egress and on tool outputs and final answers (best-effort regex, not a DLP guarantee)",
+        "- **Safe Connector Defaults**: Offline mock Salesforce, Zendesk, and DB connectors with zero live credentials (mock-only; no real MCP execution)",
         f"- **HITL Execution Policy**: `{hitl.mode.value}` | Dollar Threshold: `${hitl.dollar_threshold_usd:,.0f}` | Confidence Floor: `{hitl.confidence_floor:.2f}` | Timeout SLA: `{hitl.approval_timeout_minutes} min`",
         f"- **Gradual Rollout Path**: {hitl.rollout_path}",
         "- **HITL Escalation Triggers**:",

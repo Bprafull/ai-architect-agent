@@ -1,5 +1,8 @@
 {
   "schema_version": "2026.1",
+  "as_of": "2026-12-26",
+  "verification_status": "unverified_static_snapshot",
+  "disclaimer": "Component monthly costs, latency overheads, RPS ranges, deployment modes, and compliance_supported tags are planning heuristics, not vendor quotes or attestations. Confirm current pricing, SLAs, and compliance certifications (SOC 2 reports, HIPAA BAAs, data residency) directly with each vendor.",
   "slots": [
     "llm_gateway",
     "orchestration",

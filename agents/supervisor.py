@@ -1,4 +1,14 @@
-"""Supervisor orchestrator using ThreadPoolExecutor, verification gate, and gated synthesis."""
+"""Supervisor coordinator: deterministic FinOps, parallel one-shot LLM critiques, gate, synthesis.
+
+What this module actually does (scoping, not an autonomous agent runtime):
+1. Runs the FinOps worker as plain deterministic Python (no LLM).
+2. Fans out three independent one-shot OpenRouter critiques (Stack Designer, Security Auditor,
+   Eval Planner) via ThreadPoolExecutor. Workers do not call tools, loop, or talk to each other.
+3. Runs a deterministic verification gate, then one optional synthesis call.
+
+`max_handoffs` is an arithmetic assertion on the fixed plan size (1 FinOps + 3 critiques <= 4),
+not a dynamic routing limit. The Security Auditor is an LLM rubric check, not security proof.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +20,9 @@ from core.calculator import load_pricing_catalog
 from core.openrouter_client import (
     MIN_CRITIQUE_MAX_TOKENS,
     MIN_SYNTHESIS_MAX_TOKENS,
+    UNTRUSTED_CONTEXT_NOTE,
     OpenRouterClient,
+    wrap_untrusted_context,
 )
 from core.schemas import (
     ArchitectureBlueprint,
@@ -218,8 +230,8 @@ def synthesize_blueprint(
         "eval_plan": eval_plan.model_dump(mode="json"),
     }
     return client.complete_structured(
-        system_prompt=SUPERVISOR_SYNTHESIS_SYSTEM_PROMPT,
-        user_prompt=json.dumps(synthesis_payload, indent=2),
+        system_prompt=f"{SUPERVISOR_SYNTHESIS_SYSTEM_PROMPT}\n\n{UNTRUSTED_CONTEXT_NOTE}",
+        user_prompt=wrap_untrusted_context(json.dumps(synthesis_payload, indent=2), "synthesis_payload"),
         response_model=ArchitectureBlueprint,
         task_type="synthesis",
         max_tokens=max_tokens,
@@ -259,6 +271,7 @@ def run_supervisor(
     security_input = build_security_auditor_input(requirements, finops)
     eval_input = build_eval_planner_input(requirements, finops)
 
+    # Arithmetic assertion on the fixed plan (1 deterministic + 3 one-shot critiques), not dynamic routing.
     planned_handoffs = len(handoff_log) + 3
     if planned_handoffs > max_handoffs:
         raise ValueError(

@@ -1392,8 +1392,9 @@ def _render_architecture_right_column(
         with tab_review:
             r_col1, r_col2 = st.columns([2.2, 1.3], gap="small")
             r_col1.caption(
-                "Runs deterministic FinOps + 3 parallel OpenRouter workers (ThreadPoolExecutor) "
-                "+ pre-synthesis Verification Gate."
+                "Runs deterministic FinOps, then 3 parallel one-shot OpenRouter critiques "
+                "(ThreadPoolExecutor) + a deterministic Verification Gate. Critiques are advisory; "
+                "the Security Auditor is an LLM rubric check, not a security or compliance certification."
             )
             run_clicked = r_col2.button(
                 "Run Architect",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # Order matters: redact API keys, emails, SSNs, and 13-19 digit PANs before 10-digit phones.
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -52,3 +53,13 @@ def redact_pii(text: str) -> str:
     """Return text with PII and credentials replaced by deterministic redaction tokens."""
     redacted, _ = redact_pii_with_audit(text)
     return redacted
+
+def redact_payload(value: Any) -> Any:
+    """Recursively redact PII in strings nested inside dicts, lists, and tuples (output guardrail)."""
+    if isinstance(value, str):
+        return redact_pii(value)
+    if isinstance(value, dict):
+        return {k: redact_payload(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(redact_payload(v) for v in value)
+    return value

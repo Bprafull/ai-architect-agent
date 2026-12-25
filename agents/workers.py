@@ -1,4 +1,10 @@
-"""Deterministic FinOps worker and scoped JSON-handoff LLM critique workers."""
+"""Deterministic FinOps worker and scoped JSON-handoff LLM critique workers.
+
+Only FinOps is computational (pure Python). Stack Designer, Security Auditor, and Eval Planner are
+single-shot LLM critiques: advisory opinions validated against Pydantic schemas, not proofs. In
+particular, the Security Auditor is an LLM rubric check and does NOT constitute a security audit,
+penetration test, or compliance certification.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +12,12 @@ from typing import Optional, TypeVar
 
 from pydantic import BaseModel
 
-from core.openrouter_client import MIN_CRITIQUE_MAX_TOKENS, OpenRouterClient
+from core.openrouter_client import (
+    MIN_CRITIQUE_MAX_TOKENS,
+    UNTRUSTED_CONTEXT_NOTE,
+    OpenRouterClient,
+    wrap_untrusted_context,
+)
 from core.schemas import (
     BadgeType,
     CatalogComponent,
@@ -33,7 +44,8 @@ Return strictly valid JSON matching StackDesignerOutput with keys:
 - bottlenecks (array of strings)
 - recommended_adjustments (array of strings)"""
 
-SECURITY_AUDITOR_SYSTEM_PROMPT = """You are an Enterprise AI Security & Compliance Auditor.
+SECURITY_AUDITOR_SYSTEM_PROMPT = """You are an Enterprise AI Security & Compliance reviewer performing an advisory rubric check.
+Your output is an opinion for human review, not a certification or proof of security.
 Assess deployment isolation (saas/vpc/on_prem), data residency, compliance tags, and automated PII redaction.
 Return strictly valid JSON matching SecurityAuditorOutput with keys:
 - posture_rating ("pass" | "conditional" | "fail")
@@ -194,8 +206,8 @@ def _run_critique_worker(
 ) -> TOutput:
     """Execute a scoped JSON critique call via OpenRouter with >= 1500 max_tokens."""
     return client.complete_structured(
-        system_prompt=system_prompt,
-        user_prompt=handoff.model_dump_json(indent=2),
+        system_prompt=f"{system_prompt}\n\n{UNTRUSTED_CONTEXT_NOTE}",
+        user_prompt=wrap_untrusted_context(handoff.model_dump_json(indent=2), "scoped_handoff"),
         response_model=response_model,
         task_type="critique",
         max_tokens=max_tokens,
