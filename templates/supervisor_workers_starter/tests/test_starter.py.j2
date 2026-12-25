@@ -8,7 +8,7 @@ import threading
 import httpx
 import pytest
 
-from guardrails import redact_pii
+from guardrails import redact_payload, redact_pii
 from main import (
     DEFAULT_HANDOFFS,
     MAX_HANDOFFS,
@@ -68,3 +68,31 @@ def test_supervisor_pipeline_bounds_and_mock_openrouter() -> None:
     assert res.handoff_count == DEFAULT_HANDOFFS
     assert len(captured) == DEFAULT_HANDOFFS + 1
     assert captured[-1]["max_tokens"] >= 4096
+
+def test_pipeline_redacts_pii_in_worker_summaries_and_final_answer() -> None:
+    leaked = "Contact carol@leak.io, SSN 987-65-4321, key sk-or-v1-leakedkey98765."
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"choices": [{"message": {"content": leaked}}]})
+
+    res = run_supervisor_pipeline(
+        "Investigate dave@corp.com",
+        handoffs=2,
+        api_key="test-key",
+        transport=httpx.MockTransport(handler),
+    )
+    blobs = [res.final_answer] + [w.summary for w in res.worker_results]
+    for blob in blobs:
+        for raw in ("carol@leak.io", "987-65-4321", "sk-or-v1-leakedkey98765"):
+            assert raw not in blob
+    assert "dave@corp.com" not in json.dumps([w.connector_payload for w in res.worker_results])
+    assert all(
+        "<<<BEGIN_UNTRUSTED_CONNECTOR_CONTEXT>>>" in c["messages"][1]["content"] for c in captured
+    )
+
+
+def test_redact_payload_recurses_into_nested_structures() -> None:
+    out = redact_payload({"a": ["x@y.io", {"ssn": "123-45-6789"}], "n": 3, "ok": True})
+    assert out == {"a": ["[REDACTED_EMAIL]", {"ssn": "[REDACTED_SSN]"}], "n": 3, "ok": True}

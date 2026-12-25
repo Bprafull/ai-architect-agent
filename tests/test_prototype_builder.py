@@ -323,3 +323,45 @@ def test_app_three_screen_navigation_and_export_gate(monkeypatch) -> None:
 
     app.main()
     assert all(btn["disabled"] is False for btn in fake_override.download_buttons)
+
+
+def _single_agent_requirements():
+    req = build_default_requirements()
+    return req.model_copy(
+        update={
+            "topology": TopologyConfig(
+                pattern=ArchitecturePattern.SINGLE_AGENT,
+                primary_model_id="anthropic/claude-sonnet-4.6",
+                turns_per_request=2,
+            )
+        }
+    )
+
+
+def test_generated_starters_redact_pii_in_outputs_and_pass_own_tests(tmp_path) -> None:
+    """Extract both generated starters and run their bundled pytest suites offline."""
+    import subprocess
+
+    for label, req in (
+        ("supervisor", build_default_requirements()),
+        ("single", _single_agent_requirements()),
+    ):
+        bundle = build_prototype_zip(req)
+        files = _assert_zip_valid_and_parse_python(bundle.zip_bytes)
+        assert "redact_payload" in files["guardrails.py"]
+        assert "redact_pii(" in files["main.py"] and "redact_payload(" in files["main.py"]
+        assert "<<<BEGIN_UNTRUSTED_CONNECTOR_CONTEXT>>>" in files["main.py"]
+
+        target = tmp_path / label
+        with zipfile.ZipFile(io.BytesIO(bundle.zip_bytes)) as zf:
+            zf.extractall(target)
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+            cwd=target,
+            env={**__import__("os").environ, "PYTHONPATH": str(target), "OPENROUTER_API_KEY": ""},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "redacts_pii" in files["tests/test_starter.py"]
