@@ -125,6 +125,12 @@ def render_export() -> None:
 
     st.title(f"Blueprint Export & Starter Prototype — {requirements.workload_name}")
 
+    st.warning(
+        "Pricing and catalog data are static snapshots (see as-of dates in knowledge/*.json). "
+        "Verify live vendor pricing and compliance rules before relying on this blueprint. "
+        "The starter ZIP uses offline mock connectors only."
+    )
+
     api_key = st.session_state.get("openrouter_api_key", os.getenv("OPENROUTER_API_KEY", ""))
     customize_with_llm = st.session_state.get("export_use_openrouter", False)
 

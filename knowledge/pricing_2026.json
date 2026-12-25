@@ -1,5 +1,40 @@
 {
   "schema_version": "2026.1",
+  "as_of": "2026-12-26",
+  "verification_status": "unverified_static_snapshot",
+  "disclaimer": "Illustrative planning prices entered manually; not fetched live and not individually re-verified on the as_of date. Model IDs, token prices, cache rates, latency, rate limits, and compliance tags change frequently. Verify against the official vendor pages below before making budget or compliance decisions.",
+  "sources": [
+    {
+      "provider": "OpenRouter",
+      "url": "https://openrouter.ai/models",
+      "note": "Per-model routed pricing"
+    },
+    {
+      "provider": "Anthropic",
+      "url": "https://www.anthropic.com/pricing",
+      "note": "Official API pricing"
+    },
+    {
+      "provider": "OpenAI",
+      "url": "https://openai.com/api/pricing/",
+      "note": "Official API pricing"
+    },
+    {
+      "provider": "Google",
+      "url": "https://ai.google.dev/pricing",
+      "note": "Gemini API pricing"
+    },
+    {
+      "provider": "DeepSeek",
+      "url": "https://api-docs.deepseek.com/quick_start/pricing",
+      "note": "Official API pricing"
+    },
+    {
+      "provider": "Self-Hosted vLLM",
+      "url": "https://docs.vllm.ai/",
+      "note": "No list price; costs are illustrative GPU amortization estimates"
+    }
+  ],
   "currency": "USD",
   "models": [
     {

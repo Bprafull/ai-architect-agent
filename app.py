@@ -258,6 +258,9 @@ def _render_how_to_use_guide() -> None:
         )
 
 
+SCOPING_DISCLAIMER = 'Scoping tool: deterministic FinOps/architecture estimates from static, date-stamped pricing and catalog data, plus optional one-shot LLM critiques and a mock-only starter kit. Not a deployed agent platform, not real MCP execution, and not a security or compliance certification. Verify live vendor pricing and compliance rules before use.'
+
+
 def main() -> None:
     """Configure wide-mode layout, theme CSS, shared state, and top navigation."""
     st.set_page_config(
@@ -275,11 +278,12 @@ def main() -> None:
 
     st.markdown(
         '<div class="arch-header-bar">'
-        '<span><strong>AI Architect Agent</strong> &nbsp;|&nbsp; Guided Discovery, Stack Builder & Starter Export</span>'
+        '<span><strong>AI Architect Agent</strong> &nbsp;|&nbsp; Deterministic Architecture Scoping & Mock Starter Kits</span>'
         '<span class="arch-badge arch-badge--selected">OpenRouter + Pydantic v2</span>'
         "</div>",
         unsafe_allow_html=True,
     )
+    st.caption(SCOPING_DISCLAIMER)
 
     nav_col, guide_col = st.columns([3.0, 1.3], gap="small")
     with nav_col:
